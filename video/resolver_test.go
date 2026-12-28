@@ -323,10 +323,10 @@ func TestExtractDownloadURLs(t *testing.T) {
 	}
 	html := append([]byte(`<script>not JSON</script><script type="application/json">`), body...)
 	html = append(html, []byte(`</script>`)...)
-	if got := extractDownloadURLsFromHTML(html); len(got) != 3 {
-		t.Fatalf("HTML download URLs: %v", got)
+	mediaURLs := extractMediaURLsFromHTML(html, "123")
+	if len(mediaURLs.Download) != 3 {
+		t.Fatalf("HTML download URLs: %v", mediaURLs.Download)
 	}
-	mediaURLs := extractMediaURLsFromHTML(html)
 	if len(mediaURLs.Playback) != 1 || mediaURLs.Playback[0] != "https://cdn-new-region.example/playback.mp4" {
 		t.Fatalf("HTML playback URLs: %v", mediaURLs.Playback)
 	}

@@ -105,7 +105,7 @@ func TestNewClientUsesLiveDefaults(t *testing.T) {
 func TestResolveLiveRoom(t *testing.T) {
 	t.Parallel()
 
-	streamData := mustStreamData(t, "h264", "origin", "https://pull-hls.tiktokcdn.com/live.m3u8?expire=1787850190")
+	streamData := mustStreamData(t, "h264", "origin", "https://pull-hls.tiktokcdn.com/live.m3u8")
 	apiBody, err := json.Marshal(apiResponse{Data: roomInfo{
 		User:  wireUser{ID: "42", UniqueID: "Example", Nickname: "Example User", RoomID: "99", Status: 2, AvatarThumb: "https://cdn.example/thumb.jpg", AvatarMedium: "https://cdn.example/medium.jpg", AvatarLarger: "https://cdn.example/large.jpg"},
 		Stats: wireStats{FollowerCount: 100},
@@ -134,8 +134,9 @@ func TestResolveLiveRoom(t *testing.T) {
 		case "/@example/live":
 			body = []byte(`<script id="SIGI_STATE">{"LiveRoom":{"liveRoomUserInfo":{"user":{"id":"page","uniqueId":"example"}}}}</script>`)
 		case "/api-live/user/room":
-			if got := request.URL.Query().Get("uniqueId"); got != "example" {
-				t.Fatalf("uniqueId query = %q", got)
+			query := request.URL.Query()
+			if query.Get("uniqueId") != "example" || query.Get("aid") != "1988" || query.Get("sourceType") != "54" || query.Get("staleTime") != "600000" {
+				t.Fatalf("unexpected room query: %v", query)
 			}
 			body = apiBody
 		default:
@@ -169,6 +170,51 @@ func TestResolveLiveRoom(t *testing.T) {
 	}
 	if len(result.Streams) != 1 || result.Streams[0].Protocol != "hls" {
 		t.Fatalf("unexpected streams: %+v", result.Streams)
+	}
+}
+
+func TestResolveLiveRoomChecksCurrentState(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name      string
+		state     string
+		wantError string
+	}{
+		{"offline", `"status":4`, "offline"},
+		{"paused", `"status":3`, "paused"},
+		{"subscriber only", `"status":2,"liveSubOnly":"1"`, "subscription"},
+		{"paid event", `"status":2,"paidEvent":{"paid_type":1}`, "paid event"},
+		{"API unavailable", "", ""},
+		{"different account", `"status":2`, "different LIVE account"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client, err := NewClient(ClientOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			const room = `{"user":{"uniqueId":"example"},"liveRoom":{STATUS,"streamData":{"pull_data":{"stream_data":"{\"data\":{\"origin\":{\"main\":{\"hls\":\"https://cdn.example/live.m3u8\"}}}}"}}}}`
+			client.session.HTTPClient().Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				body := `<script id="SIGI_STATE">{"LiveRoom":{"liveRoomUserInfo":` + strings.Replace(room, "STATUS", `"status":2`, 1) + `}}</script>`
+				if request.URL.Path == "/api-live/user/room" {
+					body = `{"statusCode":19881007}`
+					if test.state != "" {
+						body = `{"data":` + strings.Replace(room, "STATUS", test.state, 1) + `}`
+					}
+				}
+				if test.name == "different account" {
+					body = strings.Replace(body, `"uniqueId":"example"`, `"uniqueId":"other"`, 1)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
+			})
+			result, err := client.Resolve(context.Background(), "https://www.tiktok.com/@example/live")
+			if test.wantError == "" {
+				if err != nil || result.Source != "SIGI_STATE" || len(result.Streams) != 1 {
+					t.Fatalf("fallback result=%+v error=%v", result, err)
+				}
+			} else if result != nil || err == nil || !strings.Contains(err.Error(), test.wantError) {
+				t.Fatalf("result=%+v error=%v, want %q", result, err, test.wantError)
+			}
+		})
 	}
 }
 

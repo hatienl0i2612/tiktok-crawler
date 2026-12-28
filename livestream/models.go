@@ -1,5 +1,7 @@
 package livestream
 
+import "github.com/hatienl0i2612/tiktok-crawler/internal/jsonvalue"
+
 type roomInfo struct {
 	User     wireUser     `json:"user"`
 	Stats    wireStats    `json:"stats"`
@@ -22,6 +24,10 @@ type wireStats struct {
 }
 
 type wireLiveRoom struct {
+	LiveSubOnly jsonvalue.Int64 `json:"liveSubOnly"`
+	PaidEvent   struct {
+		PaidType jsonvalue.Int64 `json:"paid_type"`
+	} `json:"paidEvent"`
 	Title          string          `json:"title"`
 	Status         int             `json:"status"`
 	StartTime      int64           `json:"startTime"`

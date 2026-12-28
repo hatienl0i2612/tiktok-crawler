@@ -215,6 +215,21 @@ func TestDownloadAllDownloadsImageCollection(t *testing.T) {
 	}
 }
 
+func TestDownloadAllChecksWatermarkBeforeDownloading(t *testing.T) {
+	t.Parallel()
+	output := filepath.Join(t.TempDir(), "images")
+	_, err := DownloadAll(context.Background(), nil, []BatchItem{
+		{Variants: []media.Variant{{Type: "image", Watermarked: true, URL: "https://cdn.example/first.jpeg"}}},
+		{Variants: []media.Variant{{Type: "image", URL: "https://cdn.example/second.jpeg"}}},
+	}, FileInfo{}, BatchOptions{OutputDir: output, Watermarked: true})
+	if err == nil || !strings.Contains(err.Error(), "select media 2/2") {
+		t.Fatalf("expected missing watermark on second image, got %v", err)
+	}
+	if _, err := os.Stat(output); !os.IsNotExist(err) {
+		t.Fatalf("output directory created before selection finished: %v", err)
+	}
+}
+
 func TestDownloadAllUsesPerVideoMetadataAndQuality(t *testing.T) {
 	t.Parallel()
 	payload := []byte{0, 0, 0, 20, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'}

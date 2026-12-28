@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -43,7 +44,11 @@ func collectStreams(info roomInfo) ([]Stream, []string) {
 
 	seen := make(map[string]bool, len(streams))
 	unique := streams[:0]
+	now := time.Now()
 	for _, stream := range streams {
+		if !stream.playable(now) {
+			continue
+		}
 		key := strings.Join(
 			[]string{stream.Codec, stream.Quality, stream.Line, stream.Protocol, stream.URL},
 			"\x00",
@@ -72,6 +77,9 @@ func parseStreamData(encoded, defaultCodec string) ([]Stream, error) {
 	var streams []Stream
 	for quality, lines := range envelope.Data {
 		for line, endpoint := range lines {
+			if licenses := endpoint["drm_license_urls"]; len(licenses) > 0 && !bytes.Equal(licenses, []byte("null")) {
+				return nil, errors.New("stream requires DRM playback")
+			}
 			metadata := parseSDKParams(endpoint["sdk_params"])
 			codec := normalizeCodec(metadata.stringValue("VCodec", "v_codec", "codec"))
 			if codec == "" {
@@ -118,6 +126,18 @@ func sortStreams(streams []Stream) {
 	})
 }
 
+func (stream Stream) playable(now time.Time) bool {
+	parsed, err := url.Parse(strings.TrimSpace(stream.URL))
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
+		return false
+	}
+	expires := stream.ExpiresAt
+	if expires == nil && parsed.RawQuery != "" {
+		expires = expiryFromURL(stream.URL)
+	}
+	return expires == nil || expires.After(now)
+}
+
 // BestStream selects TikTok's highest-quality stream, preferring H.264, the
 // main CDN line, and HLS when multiple endpoints have the same quality. The
 // input slice is not modified.
@@ -127,8 +147,9 @@ func BestStream(streams []Stream) (Stream, error) {
 	}
 	candidates := append([]Stream(nil), streams...)
 	sortStreams(candidates)
+	now := time.Now()
 	for _, stream := range candidates {
-		if strings.TrimSpace(stream.URL) != "" {
+		if stream.playable(now) {
 			return stream, nil
 		}
 	}

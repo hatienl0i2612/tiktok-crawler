@@ -71,6 +71,18 @@ func DownloadAll(
 	if len(items) == 0 {
 		return nil, errors.New("media collection has no downloadable items")
 	}
+	selectedMedia := make([]*media.Variant, len(items))
+	selection := Options{Quality: options.Quality, Watermarked: options.Watermarked}
+	if selection.Quality == "" {
+		selection.Quality = "best"
+	}
+	for index, item := range items {
+		selected, err := selectVariant(item.Variants, selection)
+		if err != nil {
+			return nil, fmt.Errorf("select media %d/%d: %w", index+1, len(items), err)
+		}
+		selectedMedia[index] = selected
+	}
 	outputDirectory := strings.TrimSpace(options.OutputDir)
 	if outputDirectory == "" {
 		outputDirectory = defaultCollectionDirectory(file)
@@ -93,10 +105,7 @@ func DownloadAll(
 
 	result := &BatchResult{Downloads: make([]DownloadResult, 0, len(items))}
 	for index, item := range items {
-		selected, err := selectVariant(item.Variants, Options{Quality: options.Quality, Watermarked: options.Watermarked})
-		if err != nil {
-			return nil, fmt.Errorf("select media %d/%d: %w", index+1, len(items), err)
-		}
+		selected := selectedMedia[index]
 		itemFile := mergeFileInfo(file, item.File)
 		filename := collectionFilename(itemFile, index+1, len(items), selected)
 		if item.File.VideoID != "" {

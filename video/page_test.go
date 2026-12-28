@@ -57,7 +57,7 @@ func TestResolveVideoWhenPlayerUnavailable(t *testing.T) {
 			}
 			pageRequests := 0
 			client.Session().HTTPClient().Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
-				status, body := http.StatusOK, desktopVideoPage
+				status, body := http.StatusOK, desktopVideoPage+`<script type="application/json">{"recommendations":[{"video":{"downloadAddr":"https://cdn.example/other.mp4"}}]}</script>`
 				switch request.URL.Path {
 				case "/@forever0404_/video/7671176369300327700":
 					pageRequests++
@@ -95,10 +95,39 @@ func TestResolveVideoWhenPlayerUnavailable(t *testing.T) {
 			if best.Height != 1920 || best.Codec != "h265" || best.FPS != 60 || best.Size != 6195244 || best.ExpiresAt == nil || best.Watermarked {
 				t.Fatalf("unexpected best profile: %+v", best)
 			}
+			if watermarked.URL != "https://v16.tiktokcdn.com/watermark.mp4" || len(watermarked.BackupURLs) != 0 {
+				t.Fatalf("unexpected download addresses: %+v", watermarked)
+			}
 			if len(best.BackupURLs) != 1 || best.BackupURLs[0] != "https://www.tiktok.com/aweme/v1/play/?video_id=1080-uri" || second.Height != 1280 || second.BackupURLs[0] != "https://www.tiktok.com/aweme/v1/play/?video_id=720-uri" || !watermarked.Watermarked {
 				t.Fatalf("quality profiles or backups were mixed: %+v", result.Media)
 			}
 		})
+	}
+}
+
+func TestResolveVideoUsesPagePlaybackWhenPlayerHasNoMedia(t *testing.T) {
+	t.Parallel()
+	client, err := NewClient(ClientOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Session().HTTPClient().Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		body := `<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">{"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{"id":"123","video":{
+			"PlayAddrStruct":{"UrlList":["https://cdn.example/play.mp4","https://cdn.example/backup.mp4"]},
+			"downloadAddr":{"urlList":["https://cdn.example/backup.mp4","https://cdn.example/download.mp4"]}
+		}}}}}}</script>`
+		if request.URL.Path == "/player/api/v1/items" {
+			body = `{"items":[{"id_str":"123"},{"id_str":"456","download_url":"https://cdn.example/other.mp4"}]}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
+	})
+	result, err := client.Resolve(context.Background(), "https://www.tiktok.com/@creator/video/123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Media) != 2 || result.Media[0].URL != "https://cdn.example/play.mp4" || result.Media[0].Watermarked ||
+		result.Media[1].URL != "https://cdn.example/download.mp4" || !result.Media[1].Watermarked || len(result.Media[1].BackupURLs) != 0 {
+		t.Fatalf("unexpected media: %+v", result.Media)
 	}
 }
 

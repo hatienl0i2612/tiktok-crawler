@@ -67,8 +67,11 @@ func (client *Client) Resolve(ctx context.Context, rawURL string) (*Result, erro
 			username = redirectedUsername
 		}
 	}
-	if pageInfo.User.UniqueID != "" {
+	if username == "" {
 		username = pageInfo.User.UniqueID
+	} else if pageInfo.User.UniqueID != "" && !strings.EqualFold(pageInfo.User.UniqueID, username) {
+		pageInfo = roomInfo{}
+		sigiErr = errors.New("page user does not match the requested LIVE account")
 	}
 	if username == "" {
 		if pageErr != nil {
@@ -78,6 +81,9 @@ func (client *Client) Resolve(ctx context.Context, rawURL string) (*Result, erro
 	}
 
 	apiInfo, apiErr := client.fetchUserRoom(ctx, username, finalURL)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	info, source := roomInfo{}, ""
 	switch {
 	case apiErr == nil && hasUser(apiInfo):
@@ -88,6 +94,19 @@ func (client *Client) Resolve(ctx context.Context, rawURL string) (*Result, erro
 		return nil, resolveError(pageErr, sigiErr, apiErr)
 	}
 
+	// TikTok can retain signed URLs after a broadcast ends.
+	switch info.LiveRoom.Status {
+	case 2: // ONLINE
+	case 3:
+		return nil, errors.New("TikTok LIVE is paused (room status=3)")
+	case 4:
+		return nil, errors.New("TikTok LIVE is offline (room status=4)")
+	default:
+		return nil, fmt.Errorf("TikTok LIVE is not online (room status=%d)", info.LiveRoom.Status)
+	}
+	if info.LiveRoom.LiveSubOnly == 1 || info.LiveRoom.PaidEvent.PaidType == 1 {
+		return nil, errors.New("TikTok LIVE requires a subscription or paid event access")
+	}
 	streams, streamErrors := collectStreams(info)
 	if len(streams) == 0 {
 		details := ""
@@ -136,6 +155,9 @@ func (client *Client) fetchUserRoom(ctx context.Context, username, referer strin
 	}
 	if !hasUser(response.Data) {
 		return roomInfo{}, errors.New("room API returned an empty user")
+	}
+	if id := response.Data.User.UniqueID; id != "" && !strings.EqualFold(id, username) {
+		return roomInfo{}, errors.New("room API returned a different LIVE account")
 	}
 	return response.Data, nil
 }

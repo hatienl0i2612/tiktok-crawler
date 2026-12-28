@@ -31,8 +31,8 @@ func TestResolvePhotoPost(t *testing.T) {
 		Region:      "VN",
 		AuthorInfo:  playerAuthor{UniqueID: "creator", Nickname: "Creator", SecretID: "secret"},
 		ImagePostInfo: imagePostInfo{Images: []postImage{
-			{DisplayImage: imageAddress{Width: 1080, Height: 1350, URLList: []string{firstURL, " https://backup.tiktokcdn.com/image/first.jpeg "}}, OwnerWatermarkImage: imageAddress{Width: 1080, Height: 1350, URLList: []string{watermarkedURL}}},
-			{DisplayImage: imageAddress{Width: 720, Height: 900, URLList: []string{secondURL}}},
+			{DisplayImage: imageAddress{Width: 1080, Height: 1350, URLList: []string{firstURL, " https://backup.tiktokcdn.com/image/first.jpeg "}}, OwnerWatermarkImage: imageAddress{Width: 1080, Height: 1350, URLList: []string{"https://backup.tiktokcdn.com/image/first.jpeg", watermarkedURL}}},
+			{DisplayImage: imageAddress{Width: 720, Height: 900, URLList: []string{secondURL}}, WatermarkImage: imageAddress{URLList: []string{secondURL}}},
 		}},
 	}}})
 	if err != nil {
@@ -69,13 +69,13 @@ func TestResolvePhotoPost(t *testing.T) {
 		t.Fatalf("unexpected result: %+v", result)
 	}
 	firstImage := result.Images[0]
-	if firstImage.Index != 1 || len(firstImage.Media) != 2 || firstImage.Media[0].Watermarked || !firstImage.Media[1].Watermarked {
+	if firstImage.Index != 1 || len(firstImage.Media) != 2 || firstImage.Media[0].Watermarked || !firstImage.Media[1].Watermarked || firstImage.Media[1].URL != watermarkedURL {
 		t.Fatalf("unexpected first image media: %+v", firstImage)
 	}
 	if firstImage.Media[0].Type != "image" || firstImage.Media[0].Format != "jpeg" || firstImage.Media[0].Quality != "1350p" || firstImage.Media[0].ExpiresAt == nil {
 		t.Fatalf("unexpected normalized image: %+v", firstImage.Media[0])
 	}
-	if result.Images[1].Media[0].Format != "webp" {
+	if len(result.Images[1].Media) != 1 || result.Images[1].Media[0].Format != "webp" {
 		t.Fatalf("second image format = %q", result.Images[1].Media[0].Format)
 	}
 	if len(result.Post.Music.PlaybackURLs) != 1 || result.Post.Music.PlaybackURLs[0] != audioURL {

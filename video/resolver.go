@@ -34,12 +34,12 @@ func (client *Client) Resolve(ctx context.Context, rawURL string) (*Result, erro
 	}
 
 	videoID := videoIDFromURL(inputURL)
-	pageMediaURLs, pageItem, fetchedURL, pageErr := client.fetchPageMedia(ctx, inputURL.String())
+	pageMediaURLs, pageItem, fetchedURL, pageErr := client.fetchPageMedia(ctx, inputURL.String(), videoID)
 	pageAttempts := 1
 	finalURL := inputURL.String()
 	if fetchedURL != "" {
 		if parsedFinal, parseErr := url.Parse(fetchedURL); parseErr == nil {
-			if redirectedID := videoIDFromURL(parsedFinal); redirectedID != "" {
+			if redirectedID := videoIDFromURL(parsedFinal); redirectedID != "" && (videoID == "" || videoID == redirectedID) {
 				finalURL = fetchedURL
 				if videoID == "" {
 					videoID = redirectedID
@@ -55,7 +55,7 @@ func (client *Client) Resolve(ctx context.Context, rawURL string) (*Result, erro
 	}
 	for len(pageMediaURLs.Download) == 0 && pageAttempts < maxVideoPageAttempts {
 		pageAttempts++
-		retryMediaURLs, retryItem, retryURL, retryErr := client.fetchPageMedia(ctx, finalURL)
+		retryMediaURLs, retryItem, retryURL, retryErr := client.fetchPageMedia(ctx, finalURL, videoID)
 		if retryErr != nil {
 			continue
 		}
@@ -77,15 +77,15 @@ func (client *Client) Resolve(ctx context.Context, rawURL string) (*Result, erro
 	if playerErr == nil && len(player.Items) > 0 {
 		result = buildPlayerResult(inputURL.String(), finalURL, player.Items[0])
 		result.Sources = append(result.Sources, "player/api/v1/items")
-		if pageItem != nil && pageItem.ID == videoID && len(pageItem.Video.BitrateAudioInfo) > 0 {
-			// The desktop page preserves DASH audio associations omitted by the Player API.
+		if pageItem != nil && (len(result.Media) == 0 || len(pageItem.Video.BitrateAudioInfo) > 0) {
+			// The player can omit playback URLs or the audio associations required for DASH.
 			page := buildPageResult(inputURL.String(), finalURL, *pageItem)
 			if len(page.Media) > 0 {
 				result.Media = page.Media
 				result.Sources = append(result.Sources, "__UNIVERSAL_DATA_FOR_REHYDRATION__")
 			}
 		}
-	} else if pageItem != nil && pageItem.ID == videoID {
+	} else if pageItem != nil {
 		result = buildPageResult(inputURL.String(), finalURL, *pageItem)
 	}
 	if result == nil {
@@ -94,7 +94,7 @@ func (client *Client) Resolve(ctx context.Context, rawURL string) (*Result, erro
 		// without silently switching to the watermarked embed object.
 		for pageAttempts < maxVideoPageAttempts {
 			pageAttempts++
-			retryMediaURLs, _, retryURL, retryErr := client.fetchPageMedia(ctx, finalURL)
+			retryMediaURLs, _, retryURL, retryErr := client.fetchPageMedia(ctx, finalURL, videoID)
 			if retryErr != nil {
 				continue
 			}
@@ -120,7 +120,7 @@ func (client *Client) Resolve(ctx context.Context, rawURL string) (*Result, erro
 		}
 		appendPlaybackMedia(result, pageMediaURLs.Playback)
 		watermarkedURLs := append(append([]string{}, pageMediaURLs.Download...), embed.ItemInfos.Video.URLs...)
-		appendWatermarkedMedia(result, uniqueStrings(watermarkedURLs))
+		appendWatermarkedMedia(result, watermarkedURLs)
 		sortMedia(result.Media)
 		if len(result.Media) == 0 {
 			return nil, errors.New("TikTok returned embed metadata but no downloadable video")
@@ -142,12 +142,15 @@ func (client *Client) Resolve(ctx context.Context, rawURL string) (*Result, erro
 		result.Warnings = append(result.Warnings, "video page unavailable: "+pageErr.Error())
 	}
 
-	downloadURLs := extractDownloadURLs(playerBody)
+	var downloadURLs []string
+	if playerErr == nil && len(player.Items) > 0 {
+		downloadURLs = extractDownloadURLs(playerBody)
+	}
 	if len(pageMediaURLs.Download) > 0 {
 		result.Sources = append(result.Sources, "video page")
 		downloadURLs = append(downloadURLs, pageMediaURLs.Download...)
 	}
-	appendWatermarkedMedia(result, uniqueStrings(downloadURLs))
+	appendWatermarkedMedia(result, downloadURLs)
 	sortMedia(result.Media)
 	if len(result.Media) == 0 {
 		return nil, errors.New("TikTok returned metadata but no downloadable media profiles")
@@ -155,15 +158,32 @@ func (client *Client) Resolve(ctx context.Context, rawURL string) (*Result, erro
 	return result, nil
 }
 
-func (client *Client) fetchPageMedia(ctx context.Context, target string) (extractedMediaURLs, *pageVideoItem, string, error) {
+func (client *Client) fetchPageMedia(ctx context.Context, target, videoID string) (extractedMediaURLs, *pageVideoItem, string, error) {
 	body, finalURL, err := client.fetchMetadata(
 		ctx,
 		target,
 		"text/html,application/xhtml+xml",
 		"",
 	)
-	item, _ := parsePageVideoItem(body)
-	return extractMediaURLsFromHTML(body), item, finalURL, err
+	if err != nil {
+		return extractedMediaURLs{}, nil, finalURL, err
+	}
+	if videoID == "" {
+		if final, parseErr := url.Parse(finalURL); parseErr == nil {
+			videoID = videoIDFromURL(final)
+		}
+	}
+	item, err := parsePageVideoItem(body)
+	if errors.Is(err, errMissingHydration) {
+		return extractMediaURLsFromHTML(body, videoID), nil, finalURL, nil
+	}
+	if err != nil {
+		return extractedMediaURLs{}, nil, finalURL, err
+	}
+	if item.ID != videoID {
+		return extractedMediaURLs{}, nil, finalURL, errors.New("video page did not contain the requested video")
+	}
+	return item.mediaURLs(), item, finalURL, nil
 }
 
 func (client *Client) fetchPlayer(
@@ -552,6 +572,7 @@ func mergeEmbedMetadata(video *Video, embed embedVideoData) {
 }
 
 func appendWatermarkedMedia(result *Result, urls []string) {
+	urls = media.WatermarkURLs(urls, result.Media)
 	if len(urls) == 0 {
 		return
 	}
@@ -590,14 +611,45 @@ const (
 	mediaURLDownload
 )
 
-func extractMediaURLsFromHTML(body []byte) extractedMediaURLs {
+func (item *pageVideoItem) mediaURLs() extractedMediaURLs {
+	var urls extractedMediaURLs
+	var download any
+	if json.Unmarshal(item.Video.DownloadAddr, &download) == nil {
+		walkMediaFields(download, mediaURLDownload, &urls)
+	}
+	return urls
+}
+
+// Older Story pages use videoDetail instead of the desktop hydration state.
+func extractMediaURLsFromHTML(body []byte, videoID string) extractedMediaURLs {
 	var result extractedMediaURLs
 	for _, match := range jsonScriptPattern.FindAllSubmatch(body, -1) {
 		if len(match) != 2 {
 			continue
 		}
 		content := bytes.TrimSpace(match[1])
-		if len(content) == 0 || (content[0] != '{' && content[0] != '[') {
+		if len(content) == 0 || content[0] != '{' {
+			continue
+		}
+		var state struct {
+			Detail       *pageVideoDetail `json:"videoDetail"`
+			DownloadAddr json.RawMessage  `json:"downloadAddr"`
+			PlayAddr     json.RawMessage  `json:"playAddr"`
+		}
+		if json.Unmarshal(content, &state) != nil {
+			continue
+		}
+		if state.Detail != nil {
+			item := state.Detail.ItemInfo.Item
+			if state.Detail.StatusCode != 0 || item == nil || (item.ID != "" && item.ID != videoID) {
+				continue
+			}
+			urls := item.mediaURLs()
+			result.Playback = append(result.Playback, item.Video.PlayAddr)
+			result.Download = append(result.Download, urls.Download...)
+			continue
+		}
+		if state.DownloadAddr == nil && state.PlayAddr == nil {
 			continue
 		}
 		extracted := extractMediaURLs(content)
@@ -607,10 +659,6 @@ func extractMediaURLsFromHTML(body []byte) extractedMediaURLs {
 	result.Playback = uniqueStrings(result.Playback)
 	result.Download = uniqueStrings(result.Download)
 	return result
-}
-
-func extractDownloadURLsFromHTML(body []byte) []string {
-	return extractMediaURLsFromHTML(body).Download
 }
 
 func extractDownloadURLs(body []byte) []string {
@@ -623,6 +671,12 @@ func extractMediaURLs(body []byte) extractedMediaURLs {
 	decoder.UseNumber()
 	if err := decoder.Decode(&value); err != nil {
 		return extractedMediaURLs{}
+	}
+	// fetchPlayer validates the first item against the requested video ID.
+	if object, ok := value.(map[string]any); ok {
+		if items, ok := object["items"].([]any); ok && len(items) > 0 {
+			value = items[0]
+		}
 	}
 	var result extractedMediaURLs
 	walkMediaFields(value, mediaURLNone, &result)

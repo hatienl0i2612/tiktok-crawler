@@ -2,6 +2,7 @@
 package media
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,4 +73,16 @@ func UniqueStrings(values []string) []string {
 		result = append(result, value)
 	}
 	return result
+}
+
+// WatermarkURLs excludes playback URLs, including backups, from a download address.
+func WatermarkURLs(urls []string, playback []Variant) []string {
+	return slices.DeleteFunc(UniqueStrings(urls), func(url string) bool {
+		for _, variant := range playback {
+			if !variant.Watermarked && (variant.URL == url || slices.Contains(variant.BackupURLs, url)) {
+				return true
+			}
+		}
+		return false
+	})
 }

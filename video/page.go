@@ -13,6 +13,7 @@ import (
 )
 
 var universalStatePattern = regexp.MustCompile(`(?is)<script\b[^>]*\bid\s*=\s*["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>(.*?)</script\s*>`)
+var errMissingHydration = errors.New("video page hydration state was not found")
 
 type pageVideoItem struct {
 	ID              string          `json:"id"`
@@ -53,13 +54,17 @@ type pageVideoItem struct {
 		IsCommerce  bool   `json:"isCommerce"`
 	} `json:"challenges"`
 	Video struct {
-		ID           string `json:"id"`
-		Duration     int    `json:"duration"`
-		Width        int    `json:"width"`
-		Height       int    `json:"height"`
-		Bitrate      int64  `json:"bitrate"`
-		Format       string `json:"format"`
-		PlayAddr     string `json:"playAddr"`
+		ID             string          `json:"id"`
+		Duration       int             `json:"duration"`
+		Width          int             `json:"width"`
+		Height         int             `json:"height"`
+		Bitrate        int64           `json:"bitrate"`
+		Format         string          `json:"format"`
+		PlayAddr       string          `json:"playAddr"`
+		DownloadAddr   json.RawMessage `json:"downloadAddr"`
+		PlayAddrStruct struct {
+			URLList []string `json:"UrlList"`
+		} `json:"PlayAddrStruct"`
 		Cover        string `json:"cover"`
 		OriginCover  string `json:"originCover"`
 		DynamicCover string `json:"dynamicCover"`
@@ -104,19 +109,21 @@ type pageAudioInfo struct {
 	} `json:"UrlList"`
 }
 
+type pageVideoDetail struct {
+	StatusCode int `json:"statusCode"`
+	ItemInfo   struct {
+		Item *pageVideoItem `json:"itemStruct"`
+	} `json:"itemInfo"`
+}
+
 func parsePageVideoItem(body []byte) (*pageVideoItem, error) {
 	match := universalStatePattern.FindSubmatch(body)
 	if len(match) != 2 {
-		return nil, errors.New("video page hydration state was not found")
+		return nil, errMissingHydration
 	}
 	var state struct {
 		Scope struct {
-			VideoDetail struct {
-				StatusCode int `json:"statusCode"`
-				ItemInfo   struct {
-					Item *pageVideoItem `json:"itemStruct"`
-				} `json:"itemInfo"`
-			} `json:"webapp.video-detail"`
+			VideoDetail pageVideoDetail `json:"webapp.video-detail"`
 		} `json:"__DEFAULT_SCOPE__"`
 	}
 	if err := json.Unmarshal(bytes.TrimSpace(match[1]), &state); err != nil {
@@ -136,7 +143,7 @@ func buildPageResult(inputURL, finalURL string, item pageVideoItem) *Result {
 	video := item.Video
 	info := playerVideoInfo{
 		URI:     video.ID,
-		URLList: uniqueStrings([]string{video.PlayAddr}),
+		URLList: uniqueStrings(append([]string{video.PlayAddr}, video.PlayAddrStruct.URLList...)),
 		Meta:    playerVideoMeta{Duration: video.Duration, Width: video.Width, Height: video.Height, Bitrate: video.Bitrate, Format: video.Format},
 	}
 	for _, profile := range video.BitrateInfo {

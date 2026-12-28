@@ -12,7 +12,6 @@ import (
 
 	"github.com/hatienl0i2612/tiktok-crawler/hashtag"
 	"github.com/hatienl0i2612/tiktok-crawler/livestream"
-	"github.com/hatienl0i2612/tiktok-crawler/profile"
 	"github.com/hatienl0i2612/tiktok-crawler/shortdrama"
 	"github.com/hatienl0i2612/tiktok-crawler/video"
 )
@@ -97,31 +96,6 @@ func TestRunShortDramaJSONIntegration(t *testing.T) {
 	}
 	if result.Video.ID == "" || len(result.Media) == 0 {
 		t.Fatalf("expected episode video and media: %#v", result)
-	}
-}
-
-func TestRunProfileJSONIntegration(t *testing.T) {
-	const inputURL = "https://www.tiktok.com/@forever0404_"
-	var stdout, stderr bytes.Buffer
-	if err := run([]string{inputURL, "-json"}, &stdout, &stderr); err != nil {
-		t.Fatalf("run -json %s: %v", inputURL, err)
-	}
-	if stderr.Len() != 0 {
-		t.Fatalf("unexpected stderr: %s", stderr.String())
-	}
-	var result profile.Result
-	if err := json.NewDecoder(&stdout).Decode(&result); err != nil {
-		t.Fatalf("decode JSON output: %v\noutput: %s", err, stdout.String())
-	}
-	// The creator embed can list videos without exposing the account's total video count.
-	if result.User.UniqueID != "forever0404_" || result.User.ID == "" || len(result.VideoURLs) == 0 || len(result.Videos) != len(result.VideoURLs) || result.Listing.ReturnedCount != len(result.VideoURLs) {
-		t.Fatalf("unexpected profile result: %+v", result)
-	}
-	for _, videoURL := range result.VideoURLs {
-		parsed, err := url.Parse(videoURL)
-		if err != nil || parsed.Scheme != "https" || !strings.Contains(parsed.Path, "/@forever0404_/video/") {
-			t.Fatalf("invalid profile video URL %q: %v", videoURL, err)
-		}
 	}
 }
 

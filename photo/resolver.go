@@ -173,7 +173,12 @@ func makeImageVariants(image postImage) []media.Variant {
 }
 
 func appendImageVariant(variants []media.Variant, address imageAddress, watermarked bool, kind string) []media.Variant {
-	urls := media.UniqueStrings(address.URLList)
+	urls := address.URLList
+	if watermarked {
+		urls = media.WatermarkURLs(urls, variants)
+	} else {
+		urls = media.UniqueStrings(urls)
+	}
 	if len(urls) == 0 {
 		return variants
 	}

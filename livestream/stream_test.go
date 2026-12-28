@@ -60,6 +60,7 @@ func TestParseStreamData(t *testing.T) {
 	for name, encoded := range map[string]string{
 		"invalid JSON": `{`,
 		"empty data":   `{"data":{}}`,
+		"DRM backup":   `{"data":{"hd":{"main":{"hls":"https://cdn.example/live.m3u8"},"backup":{"drm_license_urls":{}}}}}`,
 	} {
 		name, encoded := name, encoded
 		t.Run(name, func(t *testing.T) {
@@ -119,6 +120,8 @@ func TestBestStreamSortsWithoutMutatingInput(t *testing.T) {
 
 	streams := []Stream{
 		{Codec: "h265", Quality: "origin", Line: "main", Protocol: "hls", URL: "https://pull.tiktokcdn.com/h265.m3u8"},
+		{Codec: "h264", Quality: "origin", Line: "main", Protocol: "hls", URL: "https://cdn.example/expired.m3u8?expire=1"},
+		{Codec: "h264", Quality: "origin", Line: "main", Protocol: "hls", URL: "http://cdn.example/invalid.m3u8"},
 		{Codec: "h264", Quality: "hd", Line: "main", Protocol: "hls", URL: "https://pull.tiktokcdn.com/hd.m3u8"},
 		{Codec: "h264", Quality: "origin", Line: "main", Protocol: "hls", URL: "https://pull.tiktokcdn.com/best.m3u8"},
 	}
